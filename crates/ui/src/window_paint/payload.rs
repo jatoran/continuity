@@ -6,12 +6,12 @@
 //! are written here so the next mouse hit-test runs against the same
 //! geometry the painter consumed.
 
-use continuity_decorate::{DecorationCache, Decorations};
+use continuity_core::EditorSnapshot;
+use continuity_decorate::{BlockSpan, DecorationCache, Decorations};
 use continuity_render::{
     compute_table_layouts_with_overrides, FrameDisplay, InlineImagePlacement, OutlineColors,
     OutlineData, OutlineEntry, PaneBodyDraw, SearchMinimapDraw, TableColWidthOverride, TableLayout,
 };
-use continuity_text::Selection;
 use ropey::Rope;
 
 use crate::pane_layout::Rect;
@@ -64,13 +64,16 @@ impl Window {
     /// Phase F2 outline-sidebar entries + colors + current row index.
     /// Returns empty `entries` when the sidebar toggle is off so the
     /// caller can skip the renderer's outline paint pass cleanly.
+    /// `heading_blocks` replaces `decorations.blocks` while the worker is
+    /// behind; see `ResolvedDecorations::outline_heading_blocks`.
     pub(crate) fn build_outline_payload_pieces(
         &self,
-        rope_revision: u64,
-        snap_rope: &Rope,
-        snap_selections: &[Selection],
+        snap: &EditorSnapshot,
         decorations: Option<&Decorations>,
+        heading_blocks: Option<&[BlockSpan]>,
     ) -> (Vec<OutlineEntry>, OutlineColors, Option<u32>) {
+        let rope_revision = snap.rope_snapshot().revision().get();
+        let snap_rope = snap.rope_snapshot().rope();
         let snapshot: OutlineEntriesSnapshot = if self.view_options.show_outline_sidebar {
             let key = OutlineEntriesCacheKey {
                 buffer_id: self.buffer_id,
@@ -82,7 +85,7 @@ impl Window {
                 .outline_entries_cache
                 .borrow_mut()
                 .get_or_build(key, || {
-                    build_outline_entries_snapshot(snap_rope, decorations)
+                    build_outline_entries_snapshot(snap_rope, decorations, heading_blocks)
                 });
             if let Some(started) = started {
                 crate::paint_trace::log_event(
@@ -118,7 +121,7 @@ impl Window {
             ),
         };
         let current_index =
-            compute_outline_current_index(&snapshot.headings, snap_rope, snap_selections);
+            compute_outline_current_index(&snapshot.headings, snap_rope, snap.selections());
         (snapshot.entries, colors, current_index)
     }
 

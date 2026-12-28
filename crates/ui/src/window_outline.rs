@@ -87,20 +87,28 @@ impl Window {
             return false;
         };
         let rope = snap.rope_snapshot().rope();
-        let decoration_id = self.buffer_id.as_uuid().as_u128();
-        let Some(decorations) = self.decoration_cache.get(decoration_id) else {
+        let rope_revision = snap.rope_snapshot().revision().get();
+        // Resolve exactly as paint does, so the clicked row index is looked
+        // up in the same list the sidebar is showing.
+        let resolved =
+            self.resolve_decorations_for_paint(self.buffer_id.as_uuid().as_u128(), rope_revision);
+        let Some(decorations) = resolved.owned.as_deref() else {
             return false;
         };
         let key = OutlineEntriesCacheKey {
             buffer_id: self.buffer_id,
-            rope_revision: snap.rope_snapshot().revision().get(),
+            rope_revision,
             decoration_revision: Some(decorations.revision),
         };
         let (snapshot, _status) = self
             .outline_entries_cache
             .borrow_mut()
             .get_or_build(key, || {
-                build_outline_entries_snapshot(rope, Some(decorations))
+                build_outline_entries_snapshot(
+                    rope,
+                    Some(decorations),
+                    resolved.outline_heading_blocks.as_deref(),
+                )
             });
         let Some(target) = snapshot.headings.get(entry_index as usize) else {
             return false;

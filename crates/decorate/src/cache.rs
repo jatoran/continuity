@@ -137,21 +137,19 @@ impl DecorationCache {
         found
     }
 
-    /// Insert `value` for `buffer_id` if its revision is at least as fresh
-    /// as anything already cached and its content changed. Returns `true`
-    /// when the cache was updated.
+    /// Insert `value` for `buffer_id` if its revision is newer than anything
+    /// already cached. Returns `true` when the cache was updated.
+    ///
+    /// A newer parse with identical spans is still accepted. Readers shift a
+    /// cached snapshot through every edit made since its revision and drop
+    /// the spans those edits touched, so keeping the older snapshot would
+    /// leave a heading whose letter was overtyped undecorated until some
+    /// later edit moved a span. Only span-free snapshots (plain text) are
+    /// skipped, because there is nothing to drop and no repaint is needed.
     pub fn insert(&mut self, buffer_id: u128, value: Decorations) -> bool {
         match self.by_buffer.get(&buffer_id) {
             Some(existing) if existing.revision >= value.revision => false,
-            Some(existing)
-                if existing.blocks == value.blocks
-                    && existing.inlines == value.inlines
-                    && existing.highlights == value.highlights
-                    && existing.inline_color_spans == value.inline_color_spans
-                    && existing.evaluated_tables == value.evaluated_tables =>
-            {
-                false
-            }
+            Some(existing) if !has_spans(existing) && !has_spans(&value) => false,
             _ => {
                 self.by_buffer.insert(buffer_id, Arc::new(value));
                 true
@@ -168,6 +166,14 @@ impl DecorationCache {
     pub fn clear(&mut self) {
         self.by_buffer.clear();
     }
+}
+
+fn has_spans(decorations: &Decorations) -> bool {
+    !(decorations.blocks.is_empty()
+        && decorations.inlines.is_empty()
+        && decorations.highlights.is_empty()
+        && decorations.inline_color_spans.is_empty()
+        && decorations.evaluated_tables.is_empty())
 }
 
 #[cfg(test)]
@@ -212,10 +218,19 @@ mod tests {
     }
 
     #[test]
-    fn newer_revision_with_same_content_is_discarded() {
+    fn newer_revision_with_same_spans_is_accepted() {
         let mut c = DecorationCache::new();
         let _ = c.insert(1, decorations_with_block(5, 0, 4));
         let inserted = c.insert(1, decorations_with_block(6, 0, 4));
+        assert!(inserted);
+        assert_eq!(c.get(1).unwrap().revision, 6);
+    }
+
+    #[test]
+    fn newer_revision_without_spans_is_discarded() {
+        let mut c = DecorationCache::new();
+        let _ = c.insert(1, Decorations::empty(5));
+        let inserted = c.insert(1, Decorations::empty(6));
         assert!(!inserted);
         assert_eq!(c.get(1).unwrap().revision, 5);
     }
@@ -243,7 +258,7 @@ mod tests {
 
     #[test]
     fn equal_revision_insert_preserves_arc_identity() {
-        // A rejected insert (same/older revision, or matching content
+        // A rejected insert (same/older revision, or span-free content
         // at a higher revision) MUST leave the existing `Arc` in place
         // — callers may be holding clones and the rejected payload
         // contributes no new content.

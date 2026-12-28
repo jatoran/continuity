@@ -375,6 +375,7 @@ impl Window {
                                 .projection
                                 .display_map_prewarm
                                 .invalidate_decoration_revision(buffer_id, revision);
+                            self.clear_heading_caches(resolved_buffer_id);
                             if !updated_buffer_ids.contains(&buffer_id) {
                                 updated_buffer_ids.push(buffer_id);
                             }
@@ -393,6 +394,26 @@ impl Window {
             );
         }
         updated
+    }
+
+    /// Drop heading-derived caches for `buffer_id` when a fresh parse lands.
+    ///
+    /// Both are keyed by decoration revision, and paint labels spans it
+    /// shifted ahead of the worker with the current rope revision. The parse
+    /// for that revision then carries an identical key, so without this the
+    /// provisional rows, missing any heading that was just added or edited,
+    /// would be served as current.
+    fn clear_heading_caches(&self, buffer_id: continuity_buffer::BufferId) {
+        self.outline_entries_cache
+            .borrow_mut()
+            .clear_for_buffer(buffer_id);
+        let mut heading_lines = self.heading_lines_cache.borrow_mut();
+        if heading_lines
+            .as_ref()
+            .is_some_and(|entry| entry.buffer == buffer_id)
+        {
+            *heading_lines = None;
+        }
     }
 
     /// Refresh the cached language identifier for the active buffer.

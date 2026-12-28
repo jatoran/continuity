@@ -165,6 +165,21 @@ pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Re-root `path` from `source` onto `destination` after a rename or move.
+/// Returns `None` when `path` is neither `source` nor inside it.
+///
+/// `source` itself maps to exactly `destination`: joining the empty suffix
+/// would append a trailing separator, and Windows refuses to open a file
+/// through `note.md\`.
+pub(crate) fn rebase_path(path: &Path, source: &Path, destination: &Path) -> Option<PathBuf> {
+    let suffix = path.strip_prefix(source).ok()?;
+    if suffix.as_os_str().is_empty() {
+        Some(destination.to_path_buf())
+    } else {
+        Some(destination.join(suffix))
+    }
+}
+
 /// Spec §13 self-write suppression. After `file.save` we update the
 /// `watched` entry to the expected post-save `(mtime, hash)` fingerprint;
 /// any subsequent `ReadDirectoryChangesW` event whose on-disk read matches
@@ -178,4 +193,31 @@ fn system_time_ms(time: SystemTime) -> Option<i64> {
     time.duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|d| i64::try_from(d.as_millis()).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `Path` equality ignores trailing separators, so these compare strings.
+    #[test]
+    fn rebasing_the_renamed_entry_itself_adds_no_separator() {
+        let rebased = rebase_path(
+            Path::new(r"C:\Vault\Untitled.md"),
+            Path::new(r"C:\Vault\Untitled.md"),
+            Path::new(r"C:\Vault\Tasks.md"),
+        )
+        .expect("renamed entry");
+        assert_eq!(rebased.as_os_str(), r"C:\Vault\Tasks.md");
+    }
+
+    #[test]
+    fn rebasing_follows_a_renamed_folder_and_ignores_siblings() {
+        let source = Path::new(r"C:\Vault\notes");
+        let destination = Path::new(r"C:\Vault\archive");
+        let nested = rebase_path(Path::new(r"C:\Vault\notes\a\b.md"), source, destination)
+            .expect("nested entry");
+        assert_eq!(nested.as_os_str(), r"C:\Vault\archive\a\b.md");
+        assert!(rebase_path(Path::new(r"C:\Vault\notes2\b.md"), source, destination).is_none());
+    }
 }

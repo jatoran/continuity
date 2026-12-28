@@ -523,6 +523,15 @@ impl Window {
                     .unwrap_or(isize::MIN);
                 Some(LRESULT(scaled))
             }
+            // Outline probe: rows the last paint laid out in the sidebar.
+            m if m == windows::Win32::UI::WindowsAndMessaging::WM_USER + 9 => {
+                let rows = self
+                    .view_options
+                    .outline_layout
+                    .as_ref()
+                    .map_or(0, |layout| layout.rows.len());
+                Some(LRESULT(rows as isize))
+            }
             _ => None,
         }
     }

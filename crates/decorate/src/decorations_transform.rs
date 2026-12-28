@@ -29,12 +29,43 @@ use continuity_text::{
 
 use crate::inline::{ByteRange, InlineSpan};
 use crate::inline_color::InlineColorSpan;
-use crate::spans::BlockSpan;
+use crate::spans::{BlockKind, BlockSpan};
 use crate::syntax::HighlightSpan;
 use crate::table_eval::{EvaluatedTable, TableCellOverride};
 use crate::Decorations;
 
 impl Decorations {
+    /// Heading blocks remapped through `deltas` with container semantics:
+    /// an edit inside a heading resizes it instead of dropping it.
+    ///
+    /// The outline lists headings by the text under these ranges, so a
+    /// heading being typed into stays listed, with its live text, while the
+    /// worker re-parses. [`Self::transformed_through`] would drop it.
+    #[must_use]
+    pub fn heading_blocks_through(&self, deltas: &[RopeEditDelta]) -> Vec<BlockSpan> {
+        self.blocks
+            .iter()
+            .filter(|block| {
+                matches!(
+                    block.kind,
+                    BlockKind::Heading { .. } | BlockKind::SetextHeading { .. }
+                )
+            })
+            .filter_map(|block| {
+                let (start_byte, end_byte) = transform_container_range_through_chain(
+                    block.start_byte,
+                    block.end_byte,
+                    deltas,
+                )?;
+                Some(BlockSpan {
+                    kind: block.kind,
+                    start_byte,
+                    end_byte,
+                })
+            })
+            .collect()
+    }
+
     /// Return a clone of `self` with every byte range remapped through
     /// the deltas in `deltas` (chronological order). The returned
     /// `Decorations` carries `new_revision` so a downstream

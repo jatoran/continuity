@@ -19,7 +19,8 @@ The database and rope remain canonical. Vault autosave is continuous export of f
 3. The worker writes with the buffer's last raw-byte hash as `expected_hash`. If disk changed, the write is refused and the normal reload / keep mine / show diff banner handles the conflict.
 4. A conflicted buffer is removed from the autosave queue until the user decides, preventing retry loops. Reload adopts disk; Keep Mine is an explicit force-export in a vault.
 5. Autosave does not trim or otherwise rewrite text, and successful automatic exports do not show the normal “Saved” banner or status notice.
-6. Moving an open vault entry updates its `FileAssociation`, registry path index, and file watch. Recycling an open entry detaches its association and cancels pending exports so it is not recreated.
+6. Moving or renaming an open vault entry updates its `FileAssociation`, registry path index, and file watch, all through `file_io_primitives::rebase_path`.
+   The renamed entry itself must map to exactly the destination: `destination.join("")` yields `note.md\`, which Windows refuses to open, so every later save fails. Recycling an open entry detaches its association and cancels pending exports so it is not recreated.
 
 ## File-tree behavior
 

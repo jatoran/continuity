@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.14
+
+- Notes you create and rename in a vault save again. Renaming or moving a note while it was open left Continuity pointing at an invalid path, so every save after that failed with "The filename, directory name, or volume label syntax is incorrect". Notes already stuck this way are repaired when you open Continuity after updating.
+- The outline follows your headings as you type. A heading you added or edited while the outline was open used to stay missing until you collapsed the outline and opened it again. It now appears straight away, and the heading you are typing in no longer drops out of the list.
+- Typing over a single letter in a heading no longer makes the heading lose its styling until your next edit.
+
 ## 0.4.13
 
 - Typing no longer yanks the view when you have scrolled past the end of a note. With scroll-past-end on you can scroll until the last line sits near the top of the window; typing, deleting, or pressing Enter on a visible line used to snap the view back so the last line sat at the bottom of the window. The view now stays exactly where you parked it as long as the caret is on screen.

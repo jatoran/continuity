@@ -13,7 +13,7 @@ Open, save, save-as, drag-drop import, bounded directory listing, external-chang
 - **`FileIoRequest`** — file open/save/watch requests plus `InspectFolder | InitializeVault | ListDirectory | CreateVaultEntry | MoveVaultEntry | RenameTreeEntry | DeleteVaultEntry | PersistVaultWorkspace | Shutdown`.
 - **`FileIoEvent`** — file completions plus `FolderInspected | DirectoryListed | VaultEntriesChanged | VaultConfigChanged | Failed`.
 - **`StartupOpenedFile`** — sync startup-read result: decoded content + `FileAssociation` + optional encoding notice.
-- **`FileAssociation { path, mtime_ms, hash, content_hash }`** — link between a buffer and a real file on disk; `hash` fingerprints raw file bytes, `content_hash` fingerprints decoded rope text.
+- **`FileAssociation { path, mtime_ms, hash, content_hash }`** — link between a buffer and a real file on disk; `hash` fingerprints raw file bytes, `content_hash` fingerprints decoded rope text. `FileAssociation::new` strips trailing path separators, which also repairs associations stored as `note.md\` by desktop 0.4.13 and earlier when they load.
 - **`FileBanner`** — non-blocking status banner painted below the tab ribbon. Transient (auto-dismiss) for confirm/info text (save / reload); sticky for decision-required prompts (external-change, deletion, encoding, failures, recovery). See [Banner placement and lifetime](#banner-placement-and-lifetime).
 - **`DirectoryEntry`** — one bounded child entry for the file-tree pane; carries relative path, display name, kind, optional size.
 

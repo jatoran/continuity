@@ -417,10 +417,9 @@ impl Window {
         // borrows it as `&[OutlineEntry]`.
         let (outline_entries, outline_colors, outline_current_index) = self
             .build_outline_payload_pieces(
-                snap.rope_snapshot().revision().get(),
-                snap.rope_snapshot().rope(),
-                snap.selections(),
+                &snap,
                 decorations,
+                resolved_decorations.outline_heading_blocks.as_deref(),
             );
         trace.mark("outline_entries");
         let outline_data = if self.view_options.show_outline_sidebar {

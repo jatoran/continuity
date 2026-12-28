@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use continuity_decorate::Decorations;
+use continuity_decorate::{BlockSpan, Decorations};
 
 use crate::window::Window;
 
@@ -19,6 +19,11 @@ use crate::window::Window;
 pub(crate) struct ResolvedDecorations {
     /// Decorations snapshot the paint should consume.
     pub owned: Option<Arc<Decorations>>,
+    /// Heading blocks for the outline when `owned` was shifted through edits
+    /// the worker has not parsed yet. Unlike `owned.blocks` these keep a
+    /// heading that is being typed into. `None` when `owned.blocks` is
+    /// already exact, or the outline is hidden.
+    pub outline_heading_blocks: Option<Vec<BlockSpan>>,
     /// Parse revision of the cache entry consumed this paint, captured
     /// **before** any `transformed_through` rewrites the revision label.
     pub current_parse_revision: Option<u64>,
@@ -65,6 +70,7 @@ impl Window {
         // Previously these two paths each did their own deep `clone()`
         // — converting to `Arc` keeps the per-paint cost at the one
         // unavoidable `.cloned()` against the decoration cache.
+        let mut outline_heading_blocks = None;
         let owned: Option<Arc<Decorations>> =
             match self.decoration_cache.get_arc(decoration_id).cloned() {
                 None => {
@@ -100,6 +106,9 @@ impl Window {
                                 deltas.len(),
                             ),
                         );
+                        if self.view_options.show_outline_sidebar {
+                            outline_heading_blocks = Some(d.heading_blocks_through(&deltas));
+                        }
                         Some(Arc::new(
                             d.transformed_through(&deltas, revision_for_projection),
                         ))
@@ -108,6 +117,7 @@ impl Window {
             };
         ResolvedDecorations {
             owned,
+            outline_heading_blocks,
             current_parse_revision,
             parse_advanced,
         }

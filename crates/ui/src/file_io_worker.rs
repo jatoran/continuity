@@ -14,7 +14,7 @@ use notify::{Event, RecommendedWatcher};
 use crate::file_io::{FileIoEvent, FileIoRequest};
 use crate::file_io_directory::read_directory;
 use crate::file_io_primitives::{
-    install_watch, is_self_write, normalize_path, read_file, send_failed, write_file,
+    install_watch, is_self_write, normalize_path, read_file, rebase_path, send_failed, write_file,
     ReadFileResult,
 };
 use crate::file_io_vault_entries::{create_entry, move_entry, recycle_entry, rename_entry};
@@ -418,9 +418,8 @@ fn reassociate_watched_paths(
     let updates: Vec<_> = watched
         .iter()
         .filter_map(|(path, entry)| {
-            path.strip_prefix(source).ok().map(|suffix| {
+            rebase_path(path, source, destination).map(|next| {
                 let mut entry = entry.clone();
-                let next = destination.join(suffix);
                 entry.file.path = next.clone();
                 (path.clone(), next, entry)
             })

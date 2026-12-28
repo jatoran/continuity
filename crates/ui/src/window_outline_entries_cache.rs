@@ -3,9 +3,14 @@
 //! The cache stores the derived row list used by paint and click hit-test.
 //! Buffer text remains owned by `core`; this module only keeps cloned
 //! heading metadata keyed by rope and decoration revisions.
+//!
+//! While the decoration worker is behind, paint builds rows from shifted
+//! spans labelled with the current rope revision, the same label the real
+//! parse carries. The key cannot tell the two apart, so decoration delivery
+//! must call [`OutlineEntriesCache::clear_for_buffer`].
 
 use continuity_buffer::BufferId;
-use continuity_decorate::{Decorations, HeadingEntry};
+use continuity_decorate::{BlockSpan, Decorations, HeadingEntry};
 use continuity_render::OutlineEntry;
 use ropey::Rope;
 
@@ -82,14 +87,18 @@ impl OutlineEntriesCache {
     }
 }
 
+/// Build outline rows from `heading_blocks` when given, otherwise from
+/// `decorations.blocks`.
 pub(crate) fn build_outline_entries_snapshot(
     rope: &Rope,
     decorations: Option<&Decorations>,
+    heading_blocks: Option<&[BlockSpan]>,
 ) -> OutlineEntriesSnapshot {
     let Some(decorations) = decorations else {
         return OutlineEntriesSnapshot::default();
     };
-    let headings = continuity_decorate::headings(&decorations.blocks, rope);
+    let blocks = heading_blocks.unwrap_or(&decorations.blocks);
+    let headings = continuity_decorate::headings(blocks, rope);
     let progress =
         continuity_decorate::task_progress_per_heading(&headings, &decorations.inlines, rope);
     let entries = headings

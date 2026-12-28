@@ -449,6 +449,13 @@ impl Win32Harness {
         (raw != isize::MIN).then_some(raw as f32 / 1000.0)
     }
 
+    /// Number of heading rows the last paint laid out in the outline sidebar.
+    #[must_use]
+    pub fn outline_row_count(&self) -> usize {
+        let probe = windows::Win32::UI::WindowsAndMessaging::WM_USER + 9;
+        self.send_message(probe, WPARAM(0), LPARAM(0)).0 as usize
+    }
+
     /// Synchronously dispatch `WM_DPICHANGED` with Windows-style x/y DPI
     /// packed into `WPARAM` and a suggested top-level window rect.
     pub fn send_dpi_changed(&self, new_dpi: u32, width_px: i32, height_px: i32) {

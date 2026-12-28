@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use continuity_render::{EditorColors, FileTreeDragDraw, FileTreeDraw};
 
+use crate::file_io_primitives::rebase_path;
 use crate::file_tree::FILE_TREE_MAX_OPEN_BYTES;
 use crate::window::Window;
 use crate::window_config::FileOpenDisposition;
@@ -362,10 +363,19 @@ impl Window {
             else {
                 continue;
             };
-            let Ok(suffix) = file.path.strip_prefix(&source_absolute) else {
+            let Some(rebased) = rebase_path(&file.path, &source_absolute, &destination_absolute)
+            else {
                 continue;
             };
-            file.path = destination_absolute.join(suffix);
+            file.path = rebased;
+            crate::paint_trace::log_event(
+                "event:vault_entry_reassociated",
+                &format!(
+                    "buffer={} path={}",
+                    buffer_id.as_uuid(),
+                    file.path.display()
+                ),
+            );
             let _ = self
                 .editor
                 .set_file_association(buffer_id, Some(file.clone()));

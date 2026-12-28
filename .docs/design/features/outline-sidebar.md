@@ -110,7 +110,22 @@ the UI-thread cache keyed by `(BufferId, rope_revision,
 decoration_revision)`. Outline paint and outline click hit-test share
 the same cache; entry construction extracts heading slices from the
 rope per-heading via `rope.byte_to_line` rather than materializing a
-`String` of the whole buffer. Empty-heading snapshots are still
+`String` of the whole buffer.
+
+The sidebar follows edits on every frame, including while the decoration
+worker is behind. Paint then shifts the previous spans through the pending
+edits and labels them with the current rope revision, which has two
+consequences:
+
+- `Decorations::transformed_through` drops the heading being edited, so the
+  outline uses `Decorations::heading_blocks_through` instead. It resizes a
+  heading around an interior edit, keeping the row listed with live text.
+- The provisional rows carry the same key as the real parse of that revision.
+  `drain_decoration_results` therefore clears the outline and heading-line
+  caches for a buffer whenever a parse is accepted. Without that, a heading
+  added while the outline is open stays missing until the outline is toggled.
+
+Empty-heading snapshots are still
 cached with `decoration_revision = None` so a later decoration
 delivery misses and rebuilds. Trace event:
 `event:outline_entries cache=hit|miss rope_rev=N

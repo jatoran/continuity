@@ -12,6 +12,7 @@ use continuity_render::{
     FILE_TREE_DEFAULT_WIDTH_DIP, FILE_TREE_HEADER_HEIGHT_DIP, FILE_TREE_ROW_HEIGHT_DIP,
 };
 
+use crate::file_io_primitives::rebase_path;
 use crate::{DirectoryEntry, DirectoryEntryKind};
 
 mod rename;
@@ -296,8 +297,8 @@ impl FileTreeState {
 
     pub(crate) fn reassociate_expanded_path(&mut self, source: &Path, destination: &Path) -> bool {
         if let Some(selected) = self.selected.as_ref() {
-            if let Ok(suffix) = selected.strip_prefix(source) {
-                self.selected = Some(destination.join(suffix));
+            if let Some(rebased) = rebase_path(selected, source, destination) {
+                self.selected = Some(rebased);
             }
         }
         if self
@@ -311,9 +312,7 @@ impl FileTreeState {
             .expanded_directories
             .iter()
             .filter_map(|path| {
-                path.strip_prefix(source)
-                    .ok()
-                    .map(|suffix| (path.clone(), destination.join(suffix)))
+                rebase_path(path, source, destination).map(|rebased| (path.clone(), rebased))
             })
             .collect();
         if replacements.is_empty() {

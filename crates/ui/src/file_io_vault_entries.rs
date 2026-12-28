@@ -7,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use continuity_config::VAULT_CONFIG_DIRECTORY;
 use windows::core::PCWSTR;
 use windows::Win32::UI::Shell::{
-    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW,
+    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING,
+    FO_DELETE, SHFILEOPSTRUCTW,
 };
 
 use crate::file_io::VaultEntryKind;
@@ -142,13 +143,15 @@ pub(crate) fn recycle_entry(root: &Path, relative: &Path) -> io::Result<PathBuf>
     if !path.starts_with(&root) || path == root {
         return Err(permission_error());
     }
-    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let mut from: Vec<u16> = shell_path(&path).as_os_str().encode_wide().collect();
     from.push(0);
     from.push(0);
     let mut operation = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
         pFrom: PCWSTR(from.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT).0 as u16,
+        // Still warn when the drive has no Recycle Bin and the delete would
+        // be permanent.
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING).0 as u16,
         ..Default::default()
     };
     let code = unsafe { SHFileOperationW(&mut operation) };
@@ -158,6 +161,19 @@ pub(crate) fn recycle_entry(root: &Path, relative: &Path) -> io::Result<PathBuf>
         )));
     }
     Ok(relative.to_path_buf())
+}
+
+/// `path` without the `\\?\` prefix `canonicalize` adds. Shell file
+/// operations reject that form, so every recycle failed with it.
+fn shell_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{share}"))
+    } else {
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
+    }
 }
 
 fn contained_directory(root: &Path, relative: &Path) -> io::Result<(PathBuf, PathBuf)> {
@@ -255,6 +271,30 @@ mod tests {
         let (_, moved) =
             move_entry(directory.path(), &first, Path::new("target")).expect("move note");
         assert!(directory.path().join(moved).is_file());
+    }
+
+    #[test]
+    fn shell_paths_drop_the_verbatim_prefix() {
+        let plain = |path: &str| shell_path(Path::new(path)).into_os_string();
+        assert_eq!(plain(r"\\?\D:\Vault\a.md"), r"D:\Vault\a.md");
+        assert_eq!(plain(r"\\?\UNC\nas\notes\a.md"), r"\\nas\notes\a.md");
+        assert_eq!(plain(r"D:\Vault\a.md"), r"D:\Vault\a.md");
+    }
+
+    /// Puts a real file in the user's Recycle Bin, so it runs on request:
+    /// `cargo test -p continuity-ui recycling -- --ignored`.
+    #[test]
+    #[ignore = "adds an entry to the real Recycle Bin"]
+    fn recycling_removes_the_file() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let note = directory.path().join("continuity recycle test.md");
+        std::fs::write(&note, "recycled by a Continuity test").expect("note");
+        let relative = Path::new("continuity recycle test.md");
+        assert_eq!(
+            recycle_entry(directory.path(), relative).expect("recycle"),
+            relative
+        );
+        assert!(!note.exists());
     }
 
     #[test]

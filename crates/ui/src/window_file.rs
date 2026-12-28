@@ -26,6 +26,8 @@ pub struct FileBanner {
     pub(crate) vault_initialization: Option<PathBuf>,
     /// Set for the in-app update offer banner (`window_updates.rs`).
     pub(crate) update_offer: Option<crate::window_control::UpdateOffer>,
+    /// The `Copy` button was pressed; it reads `Copied` from then on.
+    pub(crate) is_copied: bool,
     /// UNIX-epoch milliseconds at which this banner should auto-dismiss.
     /// `None` means the banner is sticky and only dismisses on user
     /// action (Esc, reload/keep/diff button, etc.) — used for banners
@@ -48,6 +50,7 @@ impl FileBanner {
             pending: None,
             vault_initialization: None,
             update_offer: None,
+            is_copied: false,
             expires_at_ms: None,
         }
     }
@@ -66,6 +69,7 @@ impl FileBanner {
             pending: None,
             vault_initialization: None,
             update_offer: None,
+            is_copied: false,
             expires_at_ms: Some(now_ms.saturating_add(duration_ms)),
         }
     }
@@ -80,6 +84,11 @@ impl FileBanner {
 
     pub(crate) fn has_deadline(&self) -> bool {
         self.expires_at_ms.is_some()
+    }
+
+    /// The full message, before wrapping.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
     }
 
     /// `true` when the banner text exactly matches `text`.
@@ -99,6 +108,7 @@ impl FileBanner {
             }),
             vault_initialization: None,
             update_offer: None,
+            is_copied: false,
             expires_at_ms: None,
         }
     }
@@ -109,6 +119,7 @@ impl FileBanner {
             pending: None,
             vault_initialization: Some(root),
             update_offer: None,
+            is_copied: false,
             expires_at_ms: None,
         }
     }
@@ -121,6 +132,7 @@ impl FileBanner {
             pending: None,
             vault_initialization: None,
             update_offer: Some(offer),
+            is_copied: false,
             expires_at_ms: None,
         }
     }
@@ -229,21 +241,9 @@ impl Window {
     /// that descenders are not clipped by the `paint_focus_field` inset.
     pub(crate) fn file_banner_overlay(&self, width: f32) -> Option<OverlayDraw> {
         let banner = self.file_banner.as_ref()?;
-        // Only the external-change conflict banner (which carries a pending
-        // decision) shows clickable action buttons; transient/info banners
-        // render as a plain field. Geometry is shared with the click
-        // hit-test via `banner_geometry` so painted and clickable rects
-        // never drift (see `window_file_banner_buttons`).
-        let button_kind = if banner.pending.is_some() {
-            crate::window_file_banner_buttons::BannerButtonsKind::Conflict
-        } else if banner.vault_initialization.is_some() {
-            crate::window_file_banner_buttons::BannerButtonsKind::InitializeVault
-        } else if banner.update_offer.is_some() {
-            crate::window_file_banner_buttons::BannerButtonsKind::Update
-        } else {
-            crate::window_file_banner_buttons::BannerButtonsKind::None
-        };
-        let geo = self.banner_geometry(width, button_kind);
+        // Geometry is shared with the click hit-test so painted and clickable
+        // rects never drift (see `window_file_banner_buttons`).
+        let (geo, wrapped_text) = self.banner_layout(width, banner);
         let list_rows: Vec<_> = geo
             .buttons
             .iter()
@@ -285,9 +285,9 @@ impl Window {
             input_focused: false,
             focus_field: Some(FocusField {
                 rect: DrawRect::new(field_left, field_top, field_width, geo.field_rect.h),
-                text: banner.text.clone(),
+                caret_byte: wrapped_text.len(),
+                text: wrapped_text,
                 placeholder: None,
-                caret_byte: banner.text.len(),
                 selection_range: None,
                 fg: Rgba {
                     r: 0.94,

@@ -73,6 +73,14 @@ pub enum FileIoEvent {
         /// Deleted relative prefix, when recycling.
         deleted: Option<PathBuf>,
     },
+    /// Entries were created, removed, or renamed under an opened tree,
+    /// typically by another program.
+    TreeDirectoriesChanged {
+        /// Canonical opened-folder root.
+        root: PathBuf,
+        /// Directories whose listing is stale, relative to `root`.
+        relatives: Vec<PathBuf>,
+    },
     /// A watched vault marker was reloaded and revalidated.
     VaultConfigChanged {
         /// Vault root owning the marker.

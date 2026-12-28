@@ -17,6 +17,7 @@ use crate::file_io_primitives::{
     install_watch, is_self_write, normalize_path, read_file, rebase_path, send_failed, write_file,
     ReadFileResult,
 };
+use crate::file_io_tree_watch::TreeWatches;
 use crate::file_io_vault_entries::{create_entry, move_entry, recycle_entry, rename_entry};
 use crate::file_io_vault_workspace::write_vault_workspace;
 use crate::file_io_worker_vault::{
@@ -57,20 +58,24 @@ pub(crate) fn worker_loop(rx: Receiver<FileIoRequest>, event_tx: Sender<FileIoEv
     let mut watched: HashMap<PathBuf, WatchedFile> = HashMap::new();
     let mut watched_dirs: HashSet<PathBuf> = HashSet::new();
     let mut watched_vaults: HashMap<PathBuf, WatchedVault> = HashMap::new();
+    let mut tree_watches = TreeWatches::default();
     loop {
+        tree_watches.flush_if_due();
         select! {
             recv(rx) -> msg => {
                 let Ok(msg) = msg else { break; };
-                if handle_request(msg, &event_tx, watcher.as_mut(), &mut watched, &mut watched_dirs, &mut watched_vaults) {
+                if handle_request(msg, &event_tx, watcher.as_mut(), &mut watched, &mut watched_dirs, &mut watched_vaults, &mut tree_watches) {
                     break;
                 }
             }
             recv(notify_rx) -> msg => {
                 if let Ok(res) = msg {
+                    tree_watches.note_event(&res);
                     handle_vault_notify(&res, &event_tx, &watched_vaults);
                     handle_notify(res, &event_tx, &mut watched);
                 }
             }
+            default(tree_watches.wait_duration()) => {}
         }
     }
 }
@@ -82,6 +87,7 @@ fn handle_request(
     watched: &mut HashMap<PathBuf, WatchedFile>,
     watched_dirs: &mut HashSet<PathBuf>,
     watched_vaults: &mut HashMap<PathBuf, WatchedVault>,
+    tree_watches: &mut TreeWatches,
 ) -> bool {
     match msg {
         FileIoRequest::InspectFolder { path, reply } => {
@@ -253,6 +259,9 @@ fn handle_request(
             config,
             reply,
         } => {
+            if relative.as_os_str().is_empty() {
+                tree_watches.watch_tree(watcher, watched_dirs, &root, &reply);
+            }
             match read_directory(&root, &relative, config.as_ref()) {
                 Ok(listing) => {
                     let _ = reply.send(FileIoEvent::DirectoryListed {
@@ -461,6 +470,14 @@ fn handle_notify_inner(
         return;
     };
     for path in event.paths {
+        // Whole trees are watched, so most events are for files no buffer
+        // has open; skip those before touching the disk.
+        if !watched
+            .keys()
+            .any(|open| open.file_name() == path.file_name())
+        {
+            continue;
+        }
         let key = normalize_path(&path);
         let Some(watched_file) = watched.get(&key).cloned() else {
             continue;

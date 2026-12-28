@@ -40,7 +40,6 @@ pub(crate) struct VaultState {
     /// buffer can retry instead of wedging autosave permanently.
     pub(crate) autosaves_in_flight: HashMap<BufferId, u64>,
     pub(crate) suspended_autosaves: HashSet<BufferId>,
-    pending_delete: Option<(PathBuf, u64)>,
     theme_base: Option<continuity_theme::Theme>,
     open_window: Option<crate::window_config::OpenVaultWindow>,
     activated: Option<crate::window_config::VaultActivated>,
@@ -113,7 +112,6 @@ impl VaultState {
         self.pending_autosaves.clear();
         self.autosaves_in_flight.clear();
         self.suspended_autosaves.clear();
-        self.pending_delete = None;
         self.pending_tab_restore = None;
     }
 
@@ -123,22 +121,6 @@ impl VaultState {
         }
         self.config = Some(config);
         true
-    }
-
-    pub(crate) fn confirm_delete(&mut self, relative: &Path, now_ms: u64) -> bool {
-        if self
-            .pending_delete
-            .as_ref()
-            .is_some_and(|(pending, armed_ms)| {
-                pending == relative && now_ms.saturating_sub(*armed_ms) <= 3_000
-            })
-        {
-            self.pending_delete = None;
-            true
-        } else {
-            self.pending_delete = Some((relative.to_path_buf(), now_ms));
-            false
-        }
     }
 
     pub(crate) fn suspend_autosave(&mut self, buffer_id: BufferId) {

@@ -1,4 +1,4 @@
-//! Clickable action buttons for the external-change conflict banner.
+//! Clickable action buttons and geometry for the file banner.
 //!
 //! The conflict banner (`reload / keep mine / show diff`) is a decision
 //! surface, so its actions are real buttons the user can click — not just
@@ -7,8 +7,9 @@
 //! ([`Window::try_file_banner_left_down`]) so the painted rects and the
 //! clickable rects can never drift apart.
 //!
-//! Only the conflict banner (`FileBanner.pending` set) shows buttons;
-//! transient/info banners ("Saved …", failures) render as a plain field.
+//! Every banner that stays until dismissed has buttons: a decision banner
+//! shows its choices, and a failure or notice shows `Copy` and `Dismiss`.
+//! Banners that expire by themselves ("Saved …") render as a plain field.
 //!
 //! Thread ownership: UI thread of one window.
 
@@ -16,6 +17,8 @@ use continuity_render::{ListRow, Rect as DrawRect, Rgba}; // alias: `Rect` colli
 
 use crate::pane_layout::metrics::TAB_STRIP_HEIGHT_DIP;
 use crate::window::Window;
+use crate::window_file::FileBanner;
+use crate::window_file_banner_text::wrap_banner_text;
 
 const RIBBON_GAP_DIP: f32 = 6.0;
 const PANEL_LEFT_DIP: f32 = 12.0;
@@ -27,6 +30,16 @@ const BUTTON_GAP_TOP_DIP: f32 = 6.0;
 const BUTTON_HEIGHT_DIP: f32 = 24.0;
 const BUTTON_PAD_BOTTOM_DIP: f32 = 8.0;
 const BUTTON_INTER_GAP_DIP: f32 = 8.0;
+/// `Copy` / `Dismiss` stay compact instead of splitting the full width.
+const MESSAGE_BUTTON_MAX_WIDTH_DIP: f32 = 120.0;
+/// Horizontal and vertical text inset the overlay painter applies in a field.
+const FIELD_TEXT_INSET_X_DIP: f32 = 8.0;
+const FIELD_TEXT_INSET_Y_DIP: f32 = 4.0;
+/// Widest glyph advance of the monospace fonts the editor ships with or
+/// recommends, as a fraction of font size. Erring wide wraps a little early
+/// rather than clipping.
+const CHAR_WIDTH_PER_FONT_SIZE: f32 = 0.62;
+const LINE_HEIGHT_PER_FONT_SIZE: f32 = 1.4;
 
 /// Which conflict action a button invokes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +51,8 @@ pub(crate) enum BannerAction {
     UpdateInstall,
     UpdateReleaseNotes,
     UpdateSkip,
+    CopyMessage,
+    Dismiss,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,6 +62,29 @@ pub(crate) enum BannerButtonsKind {
     InitializeVault,
     /// In-app update offer (`window_updates.rs`).
     Update,
+    /// Sticky failure or notice: copy the text, or dismiss it.
+    Message {
+        /// The text was just copied; the button says so.
+        is_copied: bool,
+    },
+}
+
+impl BannerButtonsKind {
+    fn for_banner(banner: &FileBanner) -> Self {
+        if banner.pending.is_some() {
+            Self::Conflict
+        } else if banner.vault_initialization.is_some() {
+            Self::InitializeVault
+        } else if banner.update_offer.is_some() {
+            Self::Update
+        } else if banner.has_deadline() {
+            Self::None
+        } else {
+            Self::Message {
+                is_copied: banner.is_copied,
+            }
+        }
+    }
 }
 
 /// One clickable conflict-banner button in DIP coordinates.
@@ -60,40 +98,40 @@ pub(crate) struct BannerButton {
 pub(crate) struct BannerGeometry {
     pub panel_rect: DrawRect,
     pub field_rect: DrawRect,
-    /// Empty unless the banner is a conflict banner (`with_buttons`).
+    /// Empty for banners that expire by themselves.
     pub buttons: Vec<BannerButton>,
 }
 
 impl Window {
-    /// Compute the banner panel/field rects and, when `with_buttons`, the
-    /// three action-button rects, from the client `width`. Pure geometry —
-    /// delegates to [`compute_banner_geometry`] (no window state read).
-    pub(crate) fn banner_geometry(&self, width: f32, kind: BannerButtonsKind) -> BannerGeometry {
-        compute_banner_geometry(width, kind)
+    /// Wrap `banner`'s text to the panel for a client `width` and size the
+    /// panel, field, and buttons around it. Paint and hit-test both call
+    /// this, so they agree on where every button is.
+    pub(crate) fn banner_layout(
+        &self,
+        width: f32,
+        banner: &FileBanner,
+    ) -> (BannerGeometry, String) {
+        let font_size = self.scaled_font_size() / self.surface.view.font_size_scale.max(0.01);
+        let text_width = banner_field_width(width) - 2.0 * FIELD_TEXT_INSET_X_DIP;
+        let max_chars = (text_width / (font_size * CHAR_WIDTH_PER_FONT_SIZE)).floor() as usize;
+        let lines = wrap_banner_text(banner.text(), max_chars);
+        let text_height = lines.len() as f32 * font_size * LINE_HEIGHT_PER_FONT_SIZE;
+        let geometry = compute_banner_geometry(
+            width,
+            BannerButtonsKind::for_banner(banner),
+            text_height + 2.0 * FIELD_TEXT_INSET_Y_DIP,
+        );
+        (geometry, lines.join("\n"))
     }
 
-    /// Try to consume a left click at `(x, y)` (client DIP) as a conflict-
-    /// banner button press. Returns `true` when a button was hit and its
+    /// Try to consume a left click at `(x, y)` (client DIP) as a banner
+    /// button press. Returns `true` when a button was hit and its
     /// command dispatched.
     pub(crate) fn try_file_banner_left_down(&mut self, x: i32, y: i32) -> bool {
-        let kind = self
-            .file_banner
-            .as_ref()
-            .map_or(BannerButtonsKind::None, |banner| {
-                if banner.pending.is_some() {
-                    BannerButtonsKind::Conflict
-                } else if banner.vault_initialization.is_some() {
-                    BannerButtonsKind::InitializeVault
-                } else if banner.update_offer.is_some() {
-                    BannerButtonsKind::Update
-                } else {
-                    BannerButtonsKind::None
-                }
-            });
-        if kind == BannerButtonsKind::None {
+        let Some(banner) = self.file_banner.as_ref() else {
             return false;
-        }
-        let geo = compute_banner_geometry(self.client_width_dip(), kind);
+        };
+        let (geo, _) = self.banner_layout(self.client_width_dip(), banner);
         let (px, py) = (x as f32, y as f32);
         let Some(action) = geo
             .buttons
@@ -122,33 +160,65 @@ impl Window {
                 self.apply_update_banner_action(crate::window_updates::UpdateBannerAction::Skip);
                 Ok(())
             }
+            BannerAction::CopyMessage => self.copy_banner_message(),
+            BannerAction::Dismiss => {
+                self.file_banner = None;
+                Ok(())
+            }
         };
+        crate::window_helpers::invalidate_hwnd(self.hwnd);
         true
+    }
+
+    /// Put the banner's full, unwrapped text on the clipboard.
+    fn copy_banner_message(&mut self) -> Result<(), continuity_command::Error> {
+        let Some(text) = self.file_banner.as_ref().map(|b| b.text().to_string()) else {
+            return Ok(());
+        };
+        self.put_clipboard_text(&text)?;
+        if let Some(banner) = self.file_banner.as_mut() {
+            banner.is_copied = true;
+        }
+        Ok(())
     }
 }
 
-/// Resolve banner geometry from the client `width`. Free function so the
+fn banner_panel_width(width: f32) -> f32 {
+    (width - 2.0 * PANEL_LEFT_DIP).clamp(240.0, 760.0)
+}
+
+fn banner_field_width(width: f32) -> f32 {
+    (banner_panel_width(width) - 2.0 * FIELD_INSET_X_DIP).clamp(200.0, 736.0)
+}
+
+/// Resolve banner geometry from the client `width` and the height the
+/// wrapped message needs. Free function so the
 /// layout is unit-testable without constructing a [`Window`] (which would
 /// spawn a real Win32 surface).
-pub(crate) fn compute_banner_geometry(width: f32, kind: BannerButtonsKind) -> BannerGeometry {
+pub(crate) fn compute_banner_geometry(
+    width: f32,
+    kind: BannerButtonsKind,
+    message_height: f32,
+) -> BannerGeometry {
+    let field_height = message_height.max(FIELD_HEIGHT_DIP);
     let panel_top = TAB_STRIP_HEIGHT_DIP + RIBBON_GAP_DIP;
-    let panel_width = (width - 2.0 * PANEL_LEFT_DIP).clamp(240.0, 760.0);
+    let panel_width = banner_panel_width(width);
     let field_left = PANEL_LEFT_DIP + FIELD_INSET_X_DIP;
-    let field_width = (panel_width - 2.0 * FIELD_INSET_X_DIP).clamp(200.0, 720.0);
+    let field_width = banner_field_width(width);
     let field_top = panel_top + FIELD_PAD_TOP_DIP;
 
     let panel_height = if kind != BannerButtonsKind::None {
         FIELD_PAD_TOP_DIP
-            + FIELD_HEIGHT_DIP
+            + field_height
             + BUTTON_GAP_TOP_DIP
             + BUTTON_HEIGHT_DIP
             + BUTTON_PAD_BOTTOM_DIP
     } else {
-        FIELD_PAD_TOP_DIP + FIELD_HEIGHT_DIP + FIELD_PAD_BOTTOM_DIP
+        FIELD_PAD_TOP_DIP + field_height + FIELD_PAD_BOTTOM_DIP
     };
 
     let buttons = if kind != BannerButtonsKind::None {
-        let buttons_top = field_top + FIELD_HEIGHT_DIP + BUTTON_GAP_TOP_DIP;
+        let buttons_top = field_top + field_height + BUTTON_GAP_TOP_DIP;
         let labels: &[(&str, BannerAction)] = match kind {
             BannerButtonsKind::Conflict => &[
                 ("Reload", BannerAction::Reload),
@@ -163,11 +233,24 @@ pub(crate) fn compute_banner_geometry(width: f32, kind: BannerButtonsKind) -> Ba
                 ("Release notes", BannerAction::UpdateReleaseNotes),
                 ("Skip this version", BannerAction::UpdateSkip),
             ],
+            BannerButtonsKind::Message { is_copied: false } => &[
+                ("Copy", BannerAction::CopyMessage),
+                ("Dismiss", BannerAction::Dismiss),
+            ],
+            BannerButtonsKind::Message { is_copied: true } => &[
+                ("Copied", BannerAction::CopyMessage),
+                ("Dismiss", BannerAction::Dismiss),
+            ],
             BannerButtonsKind::None => &[],
         };
         let gap_count = labels.len().saturating_sub(1) as f32;
-        let button_width =
+        let shared_width =
             (field_width - gap_count * BUTTON_INTER_GAP_DIP) / labels.len().max(1) as f32;
+        let button_width = if matches!(kind, BannerButtonsKind::Message { .. }) {
+            shared_width.min(MESSAGE_BUTTON_MAX_WIDTH_DIP)
+        } else {
+            shared_width
+        };
         labels
             .iter()
             .enumerate()
@@ -186,7 +269,7 @@ pub(crate) fn compute_banner_geometry(width: f32, kind: BannerButtonsKind) -> Ba
 
     BannerGeometry {
         panel_rect: DrawRect::new(PANEL_LEFT_DIP, panel_top, panel_width, panel_height),
-        field_rect: DrawRect::new(field_left, field_top, field_width, FIELD_HEIGHT_DIP),
+        field_rect: DrawRect::new(field_left, field_top, field_width, field_height),
         buttons,
     }
 }
@@ -227,13 +310,13 @@ mod tests {
 
     #[test]
     fn info_banner_has_no_buttons() {
-        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::None);
+        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::None, 26.0);
         assert!(geo.buttons.is_empty());
     }
 
     #[test]
     fn conflict_banner_lays_out_three_ordered_buttons() {
-        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::Conflict);
+        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::Conflict, 26.0);
         assert_eq!(geo.buttons.len(), 3);
         assert_eq!(geo.buttons[0].action, BannerAction::Reload);
         assert_eq!(geo.buttons[1].action, BannerAction::KeepMine);
@@ -249,13 +332,13 @@ mod tests {
             assert!(btn.rect.y >= geo.field_rect.y + geo.field_rect.h);
         }
         // The conflict panel is taller than the plain info panel.
-        let info = compute_banner_geometry(1200.0, BannerButtonsKind::None);
+        let info = compute_banner_geometry(1200.0, BannerButtonsKind::None, 26.0);
         assert!(geo.panel_rect.h > info.panel_rect.h);
     }
 
     #[test]
     fn hit_test_matches_button_rects() {
-        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::Conflict);
+        let geo = compute_banner_geometry(1200.0, BannerButtonsKind::Conflict, 26.0);
         let mid = &geo.buttons[1].rect;
         let (cx, cy) = (mid.x + mid.w / 2.0, mid.y + mid.h / 2.0);
         assert!(rect_contains(mid, cx, cy));
@@ -267,8 +350,22 @@ mod tests {
     }
 
     #[test]
+    fn long_message_grows_the_panel_and_pushes_buttons_below_it() {
+        let kind = BannerButtonsKind::Message { is_copied: false };
+        let short = compute_banner_geometry(700.0, kind, 26.0);
+        let long = compute_banner_geometry(700.0, kind, 90.0);
+        assert_eq!(long.buttons[0].action, BannerAction::CopyMessage);
+        assert_eq!(long.buttons[1].action, BannerAction::Dismiss);
+        assert!((long.panel_rect.h - short.panel_rect.h - 64.0).abs() < 0.01);
+        for button in &long.buttons {
+            assert!(button.rect.y >= long.field_rect.y + long.field_rect.h);
+            assert!(button.rect.y + button.rect.h <= long.panel_rect.y + long.panel_rect.h);
+        }
+    }
+
+    #[test]
     fn vault_offer_has_one_full_width_action() {
-        let geo = compute_banner_geometry(900.0, BannerButtonsKind::InitializeVault);
+        let geo = compute_banner_geometry(900.0, BannerButtonsKind::InitializeVault, 26.0);
         assert_eq!(geo.buttons.len(), 1);
         assert_eq!(geo.buttons[0].action, BannerAction::InitializeVault);
         assert_eq!(geo.buttons[0].label, "Initialize vault");

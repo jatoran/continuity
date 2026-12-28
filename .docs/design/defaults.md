@@ -30,7 +30,7 @@ Test before adding a modal: is this interruption *reversible*? If yes, it's a ba
 **Banner lifetime (`crates/ui/src/window_file.rs::FileBanner`):**
 
 - **Transient (auto-dismiss)** — confirmation/info banners that announce a completed action ("Saved …", reload-applied, etc.). Auto-dismiss after `TRANSIENT_BANNER_MS = 2500` ms (`FileBanner::transient`); chrome doesn't linger past the action it announces.
-- **Sticky (decision-required)** — banners awaiting a user choice (external-change reload/keep/diff, deletion, encoding mismatch, recovery, persist failure). `FileBanner::new` leaves `expires_at_ms = None`; the banner stays until the user acts (button or `Esc`, via `Window::dismiss_priority_chain`).
+- **Sticky (decision-required)** — banners awaiting a user choice (external-change reload/keep/diff, deletion, encoding mismatch, recovery, persist failure). `FileBanner::new` leaves `expires_at_ms = None`; the banner stays until the user acts (button or `Esc`, via `Window::dismiss_priority_chain`). Sticky banners without a decision offer `Copy` and `Dismiss`.
 - **Placement** — the passive file banner paints below the tab ribbon (`TAB_STRIP_HEIGHT_DIP + RIBBON_GAP_DIP`, `Window::file_banner_overlay`) so it never overlaps the tab strip.
 
 ---
@@ -82,7 +82,7 @@ Test before adding a modal: is this interruption *reversible*? If yes, it's a ba
 - New vault markers demonstrate `solarized_dark`, Solarized file/folder label colors (`#839496` / `#268bd2`), and an active `.trash` ignore. Commented wildcard, re-include, path-style, and theme-token examples keep the syntax discoverable without hiding additional user content.
 - Plain click replaces the focused tab; Ctrl+click opens a tab; Shift+click opens a new window carrying the vault sidebar.
 - Closing the only tab with a folder tree open leaves a zero-tab workspace; a second `Ctrl+W` closes the window.
-- Vault deletion uses the Windows Recycle Bin and requires the same action twice within three seconds. `.continuity` is protected.
+- Vault deletion uses the Windows Recycle Bin and is not confirmed, because it is reversible. `.continuity` is protected.
 
 ---
 

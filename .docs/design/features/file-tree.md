@@ -24,7 +24,8 @@ The file tree is a bounded left-hand projection of one opened folder. Files rema
 ## Vault interactions
 
 - Right-click blank space or an entry to create `Untitled.md` or `New Folder` in the relevant directory.
-- Right-click an entry twice within three seconds to move it to the Windows Recycle Bin.
+- Right-click **Move to Recycle Bin** acts at once; the Recycle Bin is the undo, so there is no confirmation. Windows still warns when the drive has no Recycle Bin and the delete would be permanent.
+- The tree follows changes other programs make. Listing a root starts one recursive OS watch on it (`file_io_tree_watch.rs`); creations, removals, and renames are coalesced for 150 ms and reported as `TreeDirectoriesChanged`, and each window re-lists the affected directories it has loaded. An expanded folder keeps showing its rows while it is re-listed.
 - Drag an entry onto a directory to move it there, or onto a file to move it to that file's parent. The in-flight row is painted beside the pointer and the hovered drop row is highlighted before release.
 - **Open Vault Settings** in the tree context menu opens the hidden `.continuity/vault.toml` marker as a permanent tab.
 - **Create Desktop Shortcut** writes a collision-safe `.lnk` on the Windows desktop targeting the current executable with `--vault "<root>"` and the app icon.

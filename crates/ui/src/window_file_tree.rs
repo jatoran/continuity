@@ -45,19 +45,9 @@ impl Window {
         }
     }
 
+    /// Recycle an entry at once: the Recycle Bin is the undo, so there is
+    /// nothing to confirm.
     pub(crate) fn delete_vault_entry_from_tree(&mut self, relative: PathBuf) {
-        let now_ms = self.now_ms();
-        if !self.vault.confirm_delete(&relative, now_ms) {
-            self.file_banner = Some(FileBanner::transient_for(
-                format!(
-                    "Choose Move to Recycle Bin again within 3 seconds to delete {}",
-                    relative.display()
-                ),
-                now_ms,
-                3_000,
-            ));
-            return;
-        }
         let (Some(root), Some(file_io)) =
             (self.vault.root().map(PathBuf::from), self.file_io.as_ref())
         else {
@@ -326,11 +316,34 @@ impl Window {
         if let Some(deleted) = deleted.as_ref() {
             let state_changed = self.file_tree.remove_expanded_path(deleted);
             self.detach_deleted_vault_buffers(&root, deleted);
+            let now_ms = self.now_ms();
+            self.file_banner = Some(FileBanner::transient(
+                format!("Moved {} to the Recycle Bin", deleted.display()),
+                now_ms,
+            ));
+            self.start_motion_timer();
             if is_vault && state_changed {
                 self.persist_vault_workspace_state();
             }
         }
         self.request_file_tree_directory(refresh_relative);
+    }
+
+    /// Re-list the directories another program changed. Folders the tree has
+    /// not loaded are skipped; expanding one lists it fresh.
+    pub(crate) fn handle_tree_directories_changed(
+        &mut self,
+        root: &std::path::Path,
+        relatives: Vec<PathBuf>,
+    ) {
+        if self.file_tree.root() != Some(root) {
+            return;
+        }
+        for relative in relatives {
+            if self.file_tree.is_directory_loaded(&relative) {
+                self.request_file_tree_directory(relative);
+            }
+        }
     }
 
     pub(crate) fn handle_vault_config_changed(

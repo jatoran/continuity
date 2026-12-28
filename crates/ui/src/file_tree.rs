@@ -176,6 +176,13 @@ impl FileTreeState {
         relative
     }
 
+    /// Whether `relative` is a directory whose listing the tree is holding.
+    pub(crate) fn is_directory_loaded(&self, relative: &Path) -> bool {
+        self.nodes
+            .get(relative)
+            .is_some_and(|node| node.kind == FileTreeNodeKind::Directory && node.loaded)
+    }
+
     pub(crate) fn mark_pending(&mut self, relative: PathBuf) {
         self.pending.insert(relative);
     }
@@ -205,6 +212,15 @@ impl FileTreeState {
             children.push(entry.relative.clone());
             let expanded = kind == FileTreeNodeKind::Directory
                 && self.expanded_directories.contains(&entry.relative);
+            // Keep showing an expanded folder's rows while it is re-listed,
+            // so a refresh of its parent does not blink the subtree.
+            let shown = self
+                .nodes
+                .get(&entry.relative)
+                .filter(|node| expanded && node.loaded)
+                .map(|node| (node.children.clone(), node.truncated));
+            let is_loaded = kind == FileTreeNodeKind::File || shown.is_some();
+            let (shown_children, is_truncated) = shown.unwrap_or_default();
             child_nodes.push((
                 entry.relative.clone(),
                 FileTreeNode {
@@ -213,9 +229,9 @@ impl FileTreeState {
                     relative: entry.relative,
                     size_bytes: entry.size_bytes,
                     expanded,
-                    loaded: kind == FileTreeNodeKind::File,
-                    truncated: false,
-                    children: Vec::new(),
+                    loaded: is_loaded,
+                    truncated: is_truncated,
+                    children: shown_children,
                 },
             ));
         }
@@ -225,11 +241,7 @@ impl FileTreeState {
         parent.children = children;
         let mut directories_to_load = Vec::new();
         for (relative, node) in child_nodes {
-            if self.visible
-                && node.kind == FileTreeNodeKind::Directory
-                && node.expanded
-                && !node.loaded
-            {
+            if self.visible && node.kind == FileTreeNodeKind::Directory && node.expanded {
                 directories_to_load.push(relative.clone());
             }
             self.nodes.insert(relative, node);

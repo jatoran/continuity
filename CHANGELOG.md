@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.15
+
+- Update now works. In 0.4.12 to 0.4.14, installing an update closed Continuity and then nothing happened, so you came back to the old version. Those versions cannot fix themselves, so install this one by downloading the setup file; updates after this one install from the banner. If an update ever fails again, Continuity says so when it reopens and points to the log.
+- Error messages are readable. A long message used to be cut off at the edge of the banner with no way to copy it. The banner now shows the whole text, with Copy and Dismiss buttons.
+- The vault sidebar follows changes made outside Continuity. Files you add, delete, or rename in Explorer show up right away.
+- Move to Recycle Bin works. It used to do nothing. It now takes one click, and the file can be restored from the Recycle Bin.
+- Opening a vault or folder when Continuity is not running opens one window instead of two.
+
 ## 0.4.14
 
 - Notes you create and rename in a vault save again. Renaming or moving a note while it was open left Continuity pointing at an invalid path, so every save after that failed with "The filename, directory name, or volume label syntax is incorrect". Notes already stuck this way are repaired when you open Continuity after updating.

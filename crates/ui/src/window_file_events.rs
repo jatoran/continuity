@@ -19,6 +19,9 @@ impl Window {
                 moved,
                 deleted,
             } => self.handle_vault_entries_changed(root, refresh_relative, moved, deleted),
+            FileIoEvent::TreeDirectoriesChanged { root, relatives } => {
+                self.handle_tree_directories_changed(&root, relatives)
+            }
             FileIoEvent::VaultConfigChanged { root, config } => {
                 self.handle_vault_config_changed(root, config)
             }
@@ -188,10 +191,18 @@ impl Window {
         }
         let label = path
             .as_ref()
-            .map(|path| path.display().to_string())
+            .map(|path| crate::window_file_banner_text::readable_path(path))
             .unwrap_or_else(|| "file".into());
-        self.file_banner = Some(FileBanner::new(format!(
-            "{operation} failed for {label}: {reason}"
-        )));
+        let text = format!("{operation} failed for {label}: {reason}");
+        crate::paint_trace::log_event("event:file_io_failed", &text);
+        // A failing autosave retries, so the same failure can repeat; keep
+        // the banner that is already up rather than resetting its buttons.
+        if !self
+            .file_banner
+            .as_ref()
+            .is_some_and(|banner| banner.has_text(&text))
+        {
+            self.file_banner = Some(FileBanner::new(text));
+        }
     }
 }

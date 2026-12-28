@@ -2,9 +2,14 @@
 //!
 //! Every install kind ends the same way: a `.cmd` script in the temp
 //! directory that waits for this process to exit, performs the install,
-//! and relaunches the executable at its current path. The script is
-//! spawned detached before the windows are asked to close, so the app
-//! never has to outlive its own replacement.
+//! and relaunches the executable at its current path. The script starts
+//! before the windows are asked to close and outlives this process, so the
+//! app never has to outlive its own replacement. Each step is appended to
+//! `apply-update.log` beside the script.
+//!
+//! The script needs a console, hidden or not: started with
+//! `DETACHED_PROCESS` it has none, and `cmd` never gets past the
+//! `tasklist | find` pipe, so the installer silently never runs.
 //!
 //! - **MSI**: `msiexec /i <msi> /passive /norestart`. The package is
 //!   per-machine, so Windows Installer raises the UAC consent itself;
@@ -30,8 +35,8 @@ use super::{checksum, InstallKind, UpdateError};
 
 /// `CREATE_NO_WINDOW` — the helper script must not flash a console.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// `DETACHED_PROCESS` — the script outlives this process.
-const DETACHED_PROCESS: u32 = 0x0000_0008;
+/// Named by full path: the inherited `PATH` may put another `find` first.
+const SYSTEM32: &str = "%SystemRoot%\\System32";
 
 /// Fetch the right asset for `kind`, verify it, and launch the staged
 /// installer script. Returns once the script is running; the caller then
@@ -51,7 +56,7 @@ pub(crate) fn download_and_stage(
         InstallKind::Msi => {
             let name = format!("continuity-{}-setup.msi", release.version);
             let msi = fetch_verified(release.msi_url.as_deref(), &name, &sums, &staging)?;
-            msi_script(exe_path, &msi)
+            msi_script(exe_path, &msi, &log_path(&release.version))
         }
         InstallKind::Portable | InstallKind::Standalone => {
             let name = format!("continuity-{}-standalone.zip", release.version);
@@ -66,21 +71,37 @@ pub(crate) fn download_and_stage(
             let new_exe = find_file(&extracted, "continuity.exe").ok_or_else(|| {
                 UpdateError::Release(format!("{name} does not contain continuity.exe"))
             })?;
-            swap_script(exe_path, &new_exe)
+            swap_script(exe_path, &new_exe, &log_path(&release.version))
         }
     };
     let script_path = staging.join("apply-update.cmd");
     fs::write(&script_path, script)?;
-    Command::new("cmd.exe")
-        .arg("/c")
-        .arg(&script_path)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .spawn()?;
+    launch_script(&script_path)?;
     Ok(())
 }
 
+/// Start the update script in its own hidden console. It keeps running after
+/// this process exits.
+fn launch_script(script_path: &Path) -> std::io::Result<()> {
+    Command::new("cmd.exe")
+        .arg("/c")
+        .arg(script_path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(drop)
+}
+
+fn staging_path(version: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("continuity-update-{version}"))
+}
+
+/// Where the script for `version` records what it did.
+pub(crate) fn log_path(version: &str) -> PathBuf {
+    staging_path(version).join("apply-update.log")
+}
+
 fn staging_dir(version: &str) -> Result<PathBuf, UpdateError> {
-    let dir = std::env::temp_dir().join(format!("continuity-update-{version}"));
+    let dir = staging_path(version);
     if dir.exists() {
         // A previous attempt's leftovers must not be trusted or reused.
         let _ = fs::remove_dir_all(&dir);
@@ -147,47 +168,95 @@ fn find_file(root: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 /// Wait for this process to exit, then run the MSI and relaunch.
-fn msi_script(exe_path: &Path, msi: &Path) -> String {
+fn msi_script(exe_path: &Path, msi: &Path, log: &Path) -> String {
     format!(
-        "@echo off\r\n{wait}\r\nmsiexec.exe /i \"{msi}\" /passive /norestart\r\n\
+        "@echo off\r\n{wait}\r\n>>\"{log}\" echo %date% %time% installing\r\n\
+         {SYSTEM32}\\msiexec.exe /i \"{msi}\" /passive /norestart /l*v \"{log}.msi.txt\"\r\n\
+         >>\"{log}\" echo %date% %time% msiexec exit code %errorlevel%\r\n\
          if exist \"{exe}\" start \"\" \"{exe}\"\r\n",
-        wait = wait_for_exit_lines(),
+        wait = wait_for_exit_lines(std::process::id(), log),
+        log = log.display(),
         msi = msi.display(),
         exe = exe_path.display(),
     )
 }
 
 /// Wait for this process to exit, swap the executable, relaunch, tidy.
-fn swap_script(exe_path: &Path, new_exe: &Path) -> String {
+fn swap_script(exe_path: &Path, new_exe: &Path, log: &Path) -> String {
     let old = format!("{}.old", exe_path.display());
     format!(
         "@echo off\r\n{wait}\r\nif exist \"{old}\" del /f /q \"{old}\"\r\n\
-         move /y \"{exe}\" \"{old}\" >nul\r\nmove /y \"{new}\" \"{exe}\" >nul\r\n\
-         start \"\" \"{exe}\"\r\ntimeout /t 3 /nobreak >nul\r\ndel /f /q \"{old}\" >nul 2>&1\r\n",
-        wait = wait_for_exit_lines(),
+         move /y \"{exe}\" \"{old}\" >>\"{log}\" 2>&1\r\n\
+         move /y \"{new}\" \"{exe}\" >>\"{log}\" 2>&1\r\n\
+         if not exist \"{exe}\" move /y \"{old}\" \"{exe}\" >>\"{log}\" 2>&1\r\n\
+         start \"\" \"{exe}\"\r\n{SYSTEM32}\\ping.exe -n 4 127.0.0.1 >nul\r\n\
+         del /f /q \"{old}\" >nul 2>&1\r\n",
+        wait = wait_for_exit_lines(std::process::id(), log),
+        log = log.display(),
         exe = exe_path.display(),
         new = new_exe.display(),
     )
 }
 
-/// Batch loop that returns once this process id is gone.
-fn wait_for_exit_lines() -> String {
-    let pid = std::process::id();
+/// Batch loop that returns once process `pid` is gone. `ping` is the
+/// one-second delay because `timeout` refuses to run without a real stdin.
+fn wait_for_exit_lines(pid: u32, log: &Path) -> String {
+    let log = log.display();
     format!(
-        ":wait\r\ntasklist /FI \"PID eq {pid}\" /NH 2>nul | find \" {pid} \" >nul\r\n\
-         if not errorlevel 1 (timeout /t 1 /nobreak >nul & goto wait)"
+        ">>\"{log}\" echo %date% %time% waiting for process {pid}\r\n:wait\r\n\
+         {SYSTEM32}\\tasklist.exe /FI \"PID eq {pid}\" /NH 2>nul | \
+         {SYSTEM32}\\find.exe \" {pid} \" >nul\r\n\
+         if not errorlevel 1 ({SYSTEM32}\\ping.exe -n 2 127.0.0.1 >nul & goto wait)"
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{find_file, msi_script, swap_script};
+    use super::{find_file, launch_script, msi_script, swap_script, wait_for_exit_lines};
     use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// Runs the real wait loop the way an update does. A launch mode that
+    /// `cmd` cannot run it in never writes the marker.
+    #[test]
+    fn launched_script_waits_for_the_process_then_continues() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("installed.txt");
+        let log = dir.path().join("apply-update.log");
+        let mut app = Command::new("ping.exe")
+            .args(["-n", "3", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("stand-in for the running app");
+        let script = dir.path().join("apply-update.cmd");
+        let wait = wait_for_exit_lines(app.id(), &log);
+        std::fs::write(
+            &script,
+            format!(
+                "@echo off\r\n{wait}\r\n>\"{}\" echo done\r\n",
+                marker.display()
+            ),
+        )
+        .expect("write script");
+        launch_script(&script).expect("launch");
+
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(!marker.exists(), "must wait while the app is running");
+        app.wait().expect("app exits");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(marker.exists(), "script never got past the wait loop");
+        assert!(log.exists());
+    }
 
     #[test]
     fn scripts_wait_for_this_process_then_install_and_relaunch() {
         let exe = Path::new("C:\\Program Files\\Continuity\\continuity.exe");
-        let msi = msi_script(exe, Path::new("C:\\tmp\\continuity-0.4.12-setup.msi"));
+        let log = Path::new("C:\\tmp\\apply-update.log");
+        let msi = msi_script(exe, Path::new("C:\\tmp\\continuity-0.4.12-setup.msi"), log);
         assert!(msi.contains(&format!("PID eq {}", std::process::id())));
         assert!(msi.contains(
             "msiexec.exe /i \"C:\\tmp\\continuity-0.4.12-setup.msi\" /passive /norestart"
@@ -197,6 +266,7 @@ mod tests {
         let swap = swap_script(
             Path::new("D:\\apps\\continuity.exe"),
             Path::new("C:\\tmp\\new\\continuity.exe"),
+            log,
         );
         assert!(
             swap.contains("move /y \"D:\\apps\\continuity.exe\" \"D:\\apps\\continuity.exe.old\"")

@@ -72,6 +72,9 @@ pub(crate) fn handle_vault_notify(
         return;
     };
     for path in &event.paths {
+        if path.file_name() != Some(std::ffi::OsStr::new(VAULT_CONFIG_FILE)) {
+            continue;
+        }
         let normalized = normalize_path(path);
         let Some(vault) = watched_vaults.get(&normalized) else {
             continue;

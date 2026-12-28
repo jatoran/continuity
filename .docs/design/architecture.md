@@ -68,6 +68,8 @@ The registry main thread remains the owner of window spawning and the file-buffe
 A bare relaunch enumerates visible same-process windows in z-order and activates the first one that `IVirtualDesktopManager::IsWindowOnCurrentVirtualDesktop` accepts; when none exists or the COM query is unavailable, it sends a non-restored blank `RegistryEvent::Spawn` so Win32 creates the HWND on the invoking desktop instead of switching desktops.
 Only when no live instance is reachable does the launcher run standalone.
 `--new-instance` and the `CONTINUITY_E2E_INSERT` test hook bypass the handoff.
+On a cold launch each path takes exactly one route (`app::startup_routing`): a launch that names files hands all of its paths to its own hub, so a multi-selection still lands in one window, and a launch with only folders or vaults attaches them to the initial spawn requests.
+A vault that a restored window already shows is brought forward instead of being opened again.
 Forwarded folders route through `RegistryEvent::Spawn`, and a bare relaunch uses current-desktop activate-or-spawn.
 
 ## Thread map

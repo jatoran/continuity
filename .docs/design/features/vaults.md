@@ -29,7 +29,7 @@ The database and rope remain canonical. Vault autosave is continuous export of f
 - The file-tree highlight tracks the focused tab's file, and clears when the focused buffer has no file or lives outside the root.
 - Shift+click opens a new top-level window and carries the vault root so the new window has the same file sidebar.
 - Markdown extensions are hidden case-insensitively when enabled. If hiding `.md` would collide with another displayed name, the extension remains visible.
-- Right-click creates a uniquely named `Untitled.md` or `New Folder`, or moves an entry to the Windows Recycle Bin after a second confirmation within three seconds.
+- Right-click creates a uniquely named `Untitled.md` or `New Folder`, or moves an entry to the Windows Recycle Bin without a confirmation. The shell call needs a path without the `\\?\` prefix that `canonicalize` adds; `shell_path` strips it.
 - Dragging an entry onto a folder moves it there; dragging onto a file uses that file's parent. `.continuity`, root escapes, symlinks, self-nesting folders, and destination collisions are rejected by the worker.
 - Drag moves show a source ghost and hovered-row drop highlight before commit.
 - `F2` or the entry context menu starts inline rename. The editor exposes the actual filename even when `.md` is hidden, selects the stem for files and the whole name for folders, and commits through the contained file-I/O worker. Open buffer associations, watches, and portable expanded-folder paths follow successful renames.
@@ -108,6 +108,7 @@ Closing the only tab while any folder tree is open leaves the window in a zero-t
 - Workspace-state contract: `crates/config/src/vault_workspace.rs`
 - Discovery/init: `crates/ui/src/file_io_vault.rs`
 - Contained filesystem mutation: `crates/ui/src/file_io_vault_entries.rs`
+- Tree change watching: `crates/ui/src/file_io_tree_watch.rs`
 - Worker and routed events: `crates/ui/src/file_io_worker.rs`, `crates/ui/src/file_io_vault_client.rs`
 - Window state/autosave/theme: `crates/ui/src/vault.rs`, `window_vault_autosave.rs`, `window_vault_theme.rs`
 - Workspace I/O/dispatch: `crates/ui/src/file_io_vault_workspace.rs`, `window_vault_workspace.rs`

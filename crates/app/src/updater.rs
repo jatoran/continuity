@@ -47,6 +47,8 @@ fn now_ms() -> u64 {
 /// Delay between process start and the first background check, so the
 /// launch paint and restore never compete with a network round trip.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(12);
+/// Delay before reporting a failed update, so a window exists to show it.
+const PENDING_REPORT_DELAY: Duration = Duration::from_secs(3);
 /// Minimum gap between two background checks.
 const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 /// How often the poller re-evaluates whether a check is due.
@@ -97,15 +99,24 @@ impl UpdateHost {
         }
     }
 
-    /// Start the daily background poll. No-op when `enabled` is false.
+    /// Report an update that did not take, then start the daily background
+    /// poll. `enabled` false skips only the poll.
     pub(crate) fn spawn_poller(self: &Arc<Self>, enabled: bool) {
-        if !enabled {
+        let has_pending = self.load_state().pending_version.is_some();
+        if !enabled && !has_pending {
             return;
         }
         let host = Arc::clone(self);
         let spawned = thread::Builder::new()
             .name("continuity-update-poll".into())
             .spawn(move || {
+                if has_pending {
+                    thread::sleep(PENDING_REPORT_DELAY);
+                    host.report_pending_install();
+                }
+                if !enabled {
+                    return;
+                }
                 thread::sleep(FIRST_CHECK_DELAY);
                 loop {
                     let last = host.load_state().last_check_ms;
@@ -117,6 +128,30 @@ impl UpdateHost {
             });
         if let Err(e) = spawned {
             eprintln!("continuity: update poller failed to start: {e}");
+        }
+    }
+
+    /// Compare the version the last run tried to install with this one, and
+    /// say so when the update did not take.
+    fn report_pending_install(&self) {
+        let _guard = self
+            .action_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.load_state();
+        let Some(pending) = state.pending_version.take() else {
+            return;
+        };
+        self.save_state(&state);
+        if version::is_newer(&pending, &self.current_version) {
+            self.status(
+                format!(
+                    "Continuity {pending} did not install; this is still {}. Details: {}",
+                    self.current_version,
+                    install::log_path(&pending).display()
+                ),
+                true,
+            );
         }
     }
 
@@ -196,6 +231,9 @@ impl UpdateHost {
         });
         match outcome {
             Ok(()) => {
+                let mut state = self.load_state();
+                state.pending_version = Some(offer.version.clone());
+                self.save_state(&state);
                 self.status(
                     format!(
                         "Installing Continuity {} ({} update)… Continuity will close and reopen.",

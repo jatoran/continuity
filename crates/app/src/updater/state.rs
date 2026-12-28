@@ -17,6 +17,9 @@ pub(crate) struct UpdateState {
     /// Version the user chose *Skip this version* on; offered again only
     /// on an explicit `help.check_for_updates`.
     pub(crate) skipped_version: Option<String>,
+    /// Version whose installer was launched before the last exit. The next
+    /// launch compares it with its own version to tell whether it worked.
+    pub(crate) pending_version: Option<String>,
 }
 
 impl UpdateState {
@@ -50,6 +53,7 @@ mod tests {
         let state = UpdateState {
             last_check_ms: 1_700_000_000_000,
             skipped_version: Some("0.4.12".into()),
+            pending_version: Some("0.4.13".into()),
         };
         state.save(&path).expect("save");
         assert_eq!(UpdateState::load(&path), state);

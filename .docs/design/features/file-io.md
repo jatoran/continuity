@@ -111,6 +111,10 @@ Cross-window ownership lives in the registry's `buffer_home` map (`crates/app/sr
 
 ### Banner placement and lifetime
 
+- A banner that stays until dismissed is always readable and copyable. `Window::banner_layout` wraps the text to the panel (`window_file_banner_text.rs`) and grows the panel to fit, and failures and notices carry `Copy` and `Dismiss` buttons. `Copy` takes the full unwrapped text.
+- Paths in failure banners drop the `\\?\` prefix.
+- A repeat of the failure already on screen leaves the banner alone, because a failing autosave retries.
+
 `FileBanner` (`window_file.rs`) paints a passive panel via `Window::file_banner_overlay`. Two orthogonal axes:
 
 **Placement** — the panel sits *below* the tab ribbon, offset by `TAB_STRIP_HEIGHT_DIP` (`pane_layout::metrics`, 28 DIP) plus a 6 DIP gap, so it never overlaps the tab strip. The text field is `FIELD_HEIGHT_DIP = 26` so descenders clear the `paint_focus_field` inset (no clipping).
